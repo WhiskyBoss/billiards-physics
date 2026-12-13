@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>撞球物理實驗室｜旋轉、碰撞與進袋模擬</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"PingFang TC","Microsoft JhengHei",sans-serif;background:#10231b;color:#eef5f0}
+header,main,footer{max-width:980px;margin:0 auto;padding:12px 14px}
+h1{font-size:1.45rem;margin:.2em 0}
+.sub{color:#b9d2c2;font-size:.92rem;line-height:1.55}
+.panel{background:#183528;border:1px solid #2b5741;border-radius:14px;padding:12px;margin:12px 0}
+canvas{width:100%;height:auto;display:block;background:#0b5d3b;border-radius:12px;touch-action:none}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button{background:#1f7a4d;color:#fff;border:1px solid #35a06a;border-radius:10px;padding:10px 14px;font-size:1rem;cursor:pointer;min-height:44px}
+button[aria-pressed="true"]{background:#e8b93e;color:#1c1c1c;border-color:#e8b93e}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.secondary{background:#24473a}
+label{font-size:.92rem;color:#cfe6d8}
+input[type=range]{flex:1;min-width:140px;accent-color:#e8b93e;height:32px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:8px}
+.stat{background:#102a20;border-radius:10px;padding:8px;text-align:center}
+.stat b{display:block;font-size:1.25rem;color:#ffd968}
+#status{font-size:1.02rem;min-height:1.5em;color:#ffe9a8}
+#spinPad{width:118px;height:118px;border-radius:50%;background:radial-gradient(circle at 35% 32%,#fff,#d9d9d9 62%,#a9a9a9);position:relative;flex:none;cursor:pointer;border:3px solid #7fae95;touch-action:none}
+#spinDot{width:18px;height:18px;border-radius:50%;background:#d33;position:absolute;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 0 0 2px #fff}
+.spinwrap{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+small,.note{color:#b9d2c2;line-height:1.6;font-size:.9rem}
+footer{color:#9db8a9;font-size:.85rem;line-height:1.6;border-top:1px solid #2b5741}
+kbd{background:#0d2018;border:1px solid #38634e;border-radius:5px;padding:1px 6px}
+</style>
+</head>
+<body>
+<header>
+<h1>🎱 撞球物理實驗室</h1>
+<p class="sub">真實即時物理：球與球彈性碰撞、庫邊反彈、滾動摩擦，以及跟球（follow）、拉球（draw）與側旋（english）如何改變母球走位、投擲效應（throw）與碰庫反彈。拖曳桌面瞄準、點母球圓盤設定擊球點、拉力道後擊球。</p>
+</header>
+<main>
+<section class="panel">
+<div class="row" role="group" aria-label="模式">
+<button id="m-practice" aria-pressed="true">練習模式</button>
+<button id="m-rack" aria-pressed="false">開球／清台模式（15 球）</button>
+<button id="b-reset" class="secondary">重新擺球</button>
+</div>
+<canvas id="view" width="880" height="480" aria-label="撞球桌面"></canvas>
+<p id="status" role="status"></p>
+<div class="stats">
+<div class="stat">擊球次數<b id="st-shots">0</b></div>
+<div class="stat">進袋球數<b id="st-pocketed">0</b></div>
+<div class="stat">母球落袋<b id="st-scratch">0</b></div>
+<div class="stat">桌面剩球<b id="st-left">0</b></div>
+<div class="stat">最高球速<b id="st-speed">0</b></div>
+</div>
+</section>
+
+<section class="panel">
+<div class="spinwrap">
+<div>
+<div id="spinPad" aria-label="擊球點設定"><div id="spinDot"></div></div>
+<small>擊球點：上＝跟球、下＝拉球、左右＝側旋</small>
+</div>
+<div style="flex:1;min-width:220px">
+<div class="row"><label for="power">力道</label><input id="power" type="range" min="5" max="100" value="45"><b id="powerVal">45%</b></div>
+<div class="row"><label for="angle">瞄準角</label><input id="angle" type="range" min="-180" max="180" step="0.1" value="0"><b id="angleVal">0°</b></div>
+<div class="row">
+<button id="b-shoot">🎯 擊球</button>
+<button id="b-center" class="secondary">擊球點歸中</button>
+<button id="b-place" class="secondary" aria-pressed="false">放置母球</button>
+</div>
+<p class="note">操作：在桌面上拖曳／移動滑鼠瞄準（虛線為瞄準輔助：幽靈球位置、目標球預測方向與母球偏轉方向）；<kbd>←</kbd><kbd>→</kbd> 微調角度、<kbd>↑</kbd><kbd>↓</kbd> 力道、<kbd>Space</kbd> 擊球。球未停穩前不能擊球。</p>
+<p class="note" id="spinReadout"></p>
+</div>
+</div>
+</section>
+
+<section class="panel">
+<h2>物理模型與誠實簡化說明</h2>
+<ul class="note">
+<li><b>球—球碰撞</b>：等質量圓盤，沿連心線交換法向動量，恢復係數 e=0.95；另加簡化的摩擦投擲（throw）：切球與側旋會讓目標球略偏離連心線方向。</li>
+<li><b>庫邊</b>：法向速度以恢復係數 0.75 反彈，切向速度保留 92%；側旋碰庫時額外給切向踢力（english kick），並衰減側旋。</li>
+<li><b>摩擦</b>：等減速度滾動阻力（60 px/s²），低速自動停穩；未模擬滑動→滾動的完整過渡、台呢方向性與球的跳躍（jump shot）。</li>
+<li><b>旋轉</b>：跟／拉球以沿擊球方向的衰減加速度近似（真實物理是滑動摩擦力矩）；側旋以微小橫向彎曲＋碰庫踢力＋投擲近似，未做完整的 masse 曲線與陀螺效應。旋轉量隨時間指數衰減。</li>
+<li><b>球袋</b>：六個圓形捕捉區（半徑 21px），球心進入即進袋；未模擬袋口顎部（jaws）形狀與反彈，貼庫球的袋口行為因此較寬容。</li>
+<li>積分採固定子步進（依最高球速自動加密，避免高速穿透）；座標為桌面邏輯像素，非真實公尺比例。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p>免責聲明：本頁為非營利教育／娛樂用途的物理簡化模擬，參數為示意值，不代表真實球桌、球具或比賽規則（犯規判定、指定球、開球規則等均未完整實作），亦不構成任何專業訓練或博弈建議。實際擊球效果請以真實桌面為準。</p>
+</footer>
+<script>
+"use strict";
+(function(){
+/* ---------- constants ---------- */
+var W=800,H=400,R=11,MARGIN=40;
+var POCKET_R=21, FRICTION=60, STOP_SPEED=4;
+var BALL_E=0.95, CUSHION_E=0.75, CUSHION_TANGENT=0.92;
+var SPIN_ACCEL=265, SPIN_DECAY=0.7, SIDE_CURVE=30, SIDE_KICK=55;
+var POCKETS=[{x:0,y:0},{x:W/2,y:0},{x:W,y:0},{x:0,y:H},{x:W/2,y:H},{x:W,y:H}];
+var COLORS=["#f5f5f5","#f6c90e","#2456c8","#d33a2c","#6b2fa0","#f07d18","#1c7a3f","#7a2d1d","#222222",
+            "#f6c90e","#2456c8","#d33a2c","#6b2fa0","#f07d18","#1c7a3f","#7a2d1d"];
+function clamp(v,a,b){return v<a?a:(v>b?b:v);}
+function hyp(x,y){return Math.sqrt(x*x+y*y);}
+
+/* ---------- state ---------- */
+var balls=[], mode="practice", shots=0, pocketed=0, scratches=0;
+var aimAngle=0, power=0.45, spinTop=0, spinSide=0, placing=false;
+var lastEvent="瞄準後按「擊球」。";
+
+function makeBall(id,x,y){
+  return {id:id,x:x,y:y,vx:0,vy:0,r:R,active:true,
+          spinTop:0,spinSide:0,spinDirX:1,spinDirY:0,color:COLORS[id]||"#ccc"};
+}
+function cue(){ return balls[0]; }
+function setupPractice(){
+  mode="practice"; shots=0; pocketed=0; scratches=0;
+  balls=[makeBall(0,W*0.25,H*0.5),makeBall(1,W*0.62,H*0.5),
+         makeBall(2,W*0.72,H*0.32),makeBall(3,W*0.72,H*0.68)];
+  lastEvent="練習模式：3 顆目標球，試試跟球、拉球與側旋走位。";
+  syncUI(); draw();
+}
+function setupRack(){
+  mode="rack"; shots=0; pocketed=0; scratches=0;
+  balls=[makeBall(0,W*0.25,H*0.5)];
+  var apexX=W*0.72, apexY=H*0.5, id=1;
+  for(var row=0;row<5;row++){
+    for(var i=0;i<=row;i++){
+      var x=apexX+row*(R*2+0.6)*0.87;
+      var y=apexY+(i-row/2)*(R*2+0.6);
+      balls.push(makeBall(id++,x,y));
+    }
+  }
+  lastEvent="開球模式：15 球三角陣。進袋得分，母球落袋記一次 scratch 並重新放置。";
+  syncUI(); draw();
+}
+function allStopped(){
+  return balls.every(function(b){return !b.active || (b.vx===0&&b.vy===0);});
+}
+function maxSpeed(){
+  var m=0; balls.forEach(function(b){ if(b.active) m=Math.max(m,hyp(b.vx,b.vy)); }); return m;
+}
+function ballsLeft(){ return balls.filter(function(b){return b.active&&b.id!==0;}).length; }
+
+/* ---------- aim guide (pure geometry) ---------- */
+function computeAim(angle){
+  var c=cue(); if(!c||!c.active) return null;
+  var dx=Math.cos(angle), dy=Math.sin(angle);
+  var bestT=Infinity, hit=null;
+  balls.forEach(function(b){
+    if(b.id===0||!b.active) return;
+    var ox=b.x-c.x, oy=b.y-c.y;
+    var tca=ox*dx+oy*dy; if(tca<0) return;
+    var d2=ox*ox+oy*oy-tca*tca, rr=(2*R)*(2*R);
+    if(d2>rr) return;
+    var t=tca-Math.sqrt(rr-d2);
+    if(t<bestT){bestT=t;hit=b;}
+  });
+  /* cushion intersection */
+  var tWall=Infinity;
+  if(dx>1e-9) tWall=Math.min(tWall,(W-R-c.x)/dx);
+  if(dx<-1e-9) tWall=Math.min(tWall,(R-c.x)/dx);
+  if(dy>1e-9) tWall=Math.min(tWall,(H-R-c.y)/dy);
+  if(dy<-1e-9) tWall=Math.min(tWall,(R-c.y)/dy);
+  if(hit && bestT<=tWall){
+    var gx=c.x+dx*bestT, gy=c.y+dy*bestT;
+    var nx=hit.x-gx, ny=hit.y-gy, nl=hyp(nx,ny)||1; nx/=nl; ny/=nl;
+    var dot=dx*nx+dy*ny;
+    var tx=dx-dot*nx, ty=dy-dot*ny, tl=hyp(tx,ty);
+    return {hitBallId:hit.id,dist:bestT,ghost:{x:gx,y:gy},
+            objDir:{x:nx,y:ny},
+            cueDir: tl>1e-6?{x:tx/tl,y:ty/tl}:{x:0,y:0},
+            cutAngle:Math.acos(clamp(dot,-1,1)),
+            end:{x:gx,y:gy}};
+  }
+  return {hitBallId:null,dist:tWall,ghost:null,objDir:null,cueDir:null,
+          cutAngle:null,end:{x:c.x+dx*tWall,y:c.y+dy*tWall}};
+}
+
+/* ---------- shooting ---------- */
+function powerToSpeed(p){ return 80+clamp(p,0,1)*820; }
+function shoot(angle,p,top,side){
+  if(!allStopped()) return false;
+  var c=cue(); if(!c||!c.active) return false;
+  var sp=powerToSpeed(p);
+  c.vx=Math.cos(angle)*sp; c.vy=Math.sin(angle)*sp;
+  c.spinTop=clamp(top||0,-1,1); c.spinSide=clamp(side||0,-1,1);
+  c.spinDirX=Math.cos(angle); c.spinDirY=Math.sin(angle);
+  shots++; lastEvent="擊球！力道 "+Math.round(clamp(p,0,1)*100)+"%"+
+    (c.spinTop>0.15?"，跟球":c.spinTop<-0.15?"，拉球":"")+
+    (Math.abs(c.spinSide)>0.15?"，側旋":"")+"。";
+  syncUI(); return true;
+}
+function placeCue(x,y){
+  var c=cue(); if(!c||!allStopped()) return false;
+  x=clamp(x,R,W-R); y=clamp(y,R,H-R);
+  for(var i=1;i<balls.length;i++){
+    var b=balls[i];
+    if(b.active && hyp(b.x-x,b.y-y)<2*R+1) return false;
+  }
+  c.x=x;c.y=y;c.vx=0;c.vy=0;c.active=true;c.spinTop=0;c.spinSide=0;
+  lastEvent="母球已放置。"; syncUI(); draw(); return true;
+}
+
+/* ---------- physics step ---------- */
+function pocketCheck(b){
+  for(var i=0;i<POCKETS.length;i++){
+    if(hyp(b.x-POCKETS[i].x,b.y-POCKETS[i].y)<POCKET_R){
+      b.active=false; b.vx=0; b.vy=0;
+      if(b.id===0){ scratches++; lastEvent="母球落袋（scratch）！停穩後將重新放置母球。"; }
+      else { pocketed++; lastEvent="🎉 "+b.id+" 號球進袋！"; }
+      return true;
+    }
+  }
+  return false;
+}
+function cushion(b){
+  var hit=false;
+  if(b.x<=R){ b.x=R; if(b.vx<0){b.vx=-b.vx*CUSHION_E; b.vy=b.vy*CUSHION_TANGENT+b.spinSide*SIDE_KICK; hit=true;} }
+  if(b.x>=W-R){ b.x=W-R; if(b.vx>0){b.vx=-b.vx*CUSHION_E; b.vy=b.vy*CUSHION_TANGENT+b.spinSide*SIDE_KICK; hit=true;} }
+  if(b.y<=R){ b.y=R; if(b.vy<0){b.vy=-b.vy*CUSHION_E; b.vx=b.vx*CUSHION_TANGENT+b.spinSide*SIDE_KICK; hit=true;} }
+  if(b.y>=H-R){ b.y=H-R; if(b.vy>0){b.vy=-b.vy*CUSHION_E; b.vx=b.vx*CUSHION_TANGENT+b.spinSide*SIDE_KICK; hit=true;} }
+  if(hit) b.spinSide*=0.55;
+  return hit;
+}
+function collidePair(a,b){
+  var dx=b.x-a.x, dy=b.y-a.y, d=hyp(dx,dy), min=2*R;
+  if(d===0||d>=min) return false;
+  var nx=dx/d, ny=dy/d;
+  /* positional separation */
+  var push=(min-d)/2;
+  a.x-=nx*push; a.y-=ny*push; b.x+=nx*push; b.y+=ny*push;
+  var rvx=b.vx-a.vx, rvy=b.vy-a.vy;
+  var vn=rvx*nx+rvy*ny;
+  if(vn>=0) return true; /* already separating */
+  var j=-(1+BALL_E)*vn/2; /* equal masses */
+  a.vx-=j*nx; a.vy-=j*ny; b.vx+=j*nx; b.vy+=j*ny;
+  /* throw: tangential friction + side-spin throw (simplified) */
+  var tx=-ny, ty=nx;
+  var vt=(b.vx-a.vx)*tx+(b.vy-a.vy)*ty;
+  var jt=clamp(-vt*0.06,-14,14) + (a.id===0? a.spinSide*16 : 0) + (b.id===0? -b.spinSide*16 : 0);
+  a.vx-=jt*tx; a.vy-=jt*ty; b.vx+=jt*tx; b.vy+=jt*ty;
+  return true;
+}
+function substep(h){
+  var i,b;
+  for(i=0;i<balls.length;i++){
+    b=balls[i]; if(!b.active) continue;
+    /* spin acceleration (cue ball mainly; object balls carry ~no spin) */
+    if(Math.abs(b.spinTop)>0.005){
+      b.vx+=b.spinDirX*b.spinTop*SPIN_ACCEL*h;
+      b.vy+=b.spinDirY*b.spinTop*SPIN_ACCEL*h;
+    }
+    if(Math.abs(b.spinSide)>0.005 && (b.vx!==0||b.vy!==0)){
+      var sp=hyp(b.vx,b.vy);
+      if(sp>1){ /* slight masse-like curve, perpendicular to travel */
+        b.vx+=(-b.vy/sp)*b.spinSide*SIDE_CURVE*h;
+        b.vy+=( b.vx/sp)*b.spinSide*SIDE_CURVE*h;
+      }
+    }
+    var decay=Math.exp(-SPIN_DECAY*h);
+    b.spinTop*=decay; b.spinSide*=decay;
+    /* rolling friction */
+    var s=hyp(b.vx,b.vy);
+    if(s>0){
+      var ns=s-FRICTION*h;
+      if(ns<=STOP_SPEED && Math.abs(b.spinTop)<0.04){ b.vx=0;b.vy=0; }
+      else if(ns>0){ b.vx*=ns/s; b.vy*=ns/s; }
+    }
+    b.x+=b.vx*h; b.y+=b.vy*h;
+    if(pocketCheck(b)) continue;
+    cushion(b);
+  }
+  for(i=0;i<balls.length;i++) for(var j=i+1;j<balls.length;j++){
+    if(balls[i].active&&balls[j].active) collidePair(balls[i],balls[j]);
+  }
+}
+function step(dt){
+  dt=clamp(dt,0,0.05);
+  var n=Math.max(1,Math.min(240,Math.ceil(maxSpeed()*dt/(R*0.45))));
+  var h=dt/n;
+  for(var i=0;i<n;i++) substep(h);
+  /* respawn cue after scratch once everything stops */
+  var c=cue();
+  if(c&&!c.active&&allStopped()){
+    c.active=true;c.x=W*0.25;c.y=H*0.5;c.vx=0;c.vy=0;c.spinTop=0;c.spinSide=0;
+    /* nudge if occupied */
+    var guard=0;
+    while(balls.some(function(b){return b.id!==0&&b.active&&hyp(b.x-c.x,b.y-c.y)<2*R+1;})&&guard++<40){ c.x+=2*R+2; if(c.x>W-R){c.x=R+4;c.y+=2*R+2;} }
+    lastEvent="母球已重新放置於開球區。";
+  }
+  if(ballsLeft()===0 && shots>0) lastEvent="🏆 桌面清空！共擊球 "+shots+" 次，scratch "+scratches+" 次。按重新擺球再來一局。";
+  syncUI();
+}
+function stepUntilStop(maxSeconds){
+  var t=0, limit=maxSeconds||30;
+  while(!allStopped()&&t<limit){ step(1/60); t+=1/60; }
+  return t;
+}
+
+/* ---------- rendering (canvas null-guarded for jsdom) ---------- */
+var canvas=document.getElementById("view");
+var ctx=(canvas&&canvas.getContext)?canvas.getContext("2d"):null;
+function draw(){
+  if(!ctx) return;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#5b3a22"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#0b7a45"; ctx.fillRect(MARGIN,MARGIN,W,H);
+  ctx.strokeStyle="rgba(255,255,255,.25)"; ctx.lineWidth=2;
+  ctx.beginPath(); ctx.moveTo(MARGIN+W*0.25,MARGIN); ctx.lineTo(MARGIN+W*0.25,MARGIN+H); ctx.stroke();
+  ctx.beginPath(); ctx.arc(MARGIN+W*0.25,MARGIN+H/2,60,-Math.PI/2,Math.PI/2); ctx.stroke();
+  POCKETS.forEach(function(p){
+    ctx.fillStyle="#111"; ctx.beginPath();
+    ctx.arc(MARGIN+p.x,MARGIN+p.y,POCKET_R,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle="#c9a227"; ctx.lineWidth=3; ctx.stroke();
+  });
+  var c=cue();
+  if(c&&c.active&&allStopped()){
+    var aim=computeAim(aimAngle);
+    ctx.save(); ctx.setLineDash([7,6]); ctx.strokeStyle="rgba(255,255,255,.85)"; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(MARGIN+c.x,MARGIN+c.y);
+    ctx.lineTo(MARGIN+aim.end.x,MARGIN+aim.end.y); ctx.stroke();
+    if(aim.ghost){
+      ctx.beginPath(); ctx.arc(MARGIN+aim.ghost.x,MARGIN+aim.ghost.y,R,0,Math.PI*2); ctx.stroke();
+      var hit=balls[aim.hitBallId];
+      ctx.strokeStyle="#ffd968";
+      ctx.beginPath(); ctx.moveTo(MARGIN+hit.x,MARGIN+hit.y);
+      ctx.lineTo(MARGIN+hit.x+aim.objDir.x*70,MARGIN+hit.y+aim.objDir.y*70); ctx.stroke();
+      if(aim.cueDir&&(aim.cueDir.x||aim.cueDir.y)){
+        ctx.strokeStyle="#9fd8ff";
+        ctx.beginPath(); ctx.moveTo(MARGIN+aim.ghost.x,MARGIN+aim.ghost.y);
+        ctx.lineTo(MARGIN+aim.ghost.x+aim.cueDir.x*55,MARGIN+aim.ghost.y+aim.cueDir.y*55); ctx.stroke();
+      }
+    }
+    /* cue stick */
+    ctx.setLineDash([]); ctx.strokeStyle="#d8b078"; ctx.lineWidth=6;
+    var back=26+power*46;
+    ctx.beginPath();
+    ctx.moveTo(MARGIN+c.x-Math.cos(aimAngle)*back,MARGIN+c.y-Math.sin(aimAngle)*back);
+    ctx.lineTo(MARGIN+c.x-Math.cos(aimAngle)*(back+190),MARGIN+c.y-Math.sin(aimAngle)*(back+190));
+    ctx.stroke(); ctx.restore();
+  }
+  balls.forEach(function(b){
+    if(!b.active) return;
+    var x=MARGIN+b.x,y=MARGIN+b.y;
+    ctx.fillStyle="rgba(0,0,0,.35)"; ctx.beginPath(); ctx.arc(x+2,y+3,R,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle=b.color; ctx.beginPath(); ctx.arc(x,y,R,0,Math.PI*2); ctx.fill();
+    if(b.id>8){ ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(x,y,R*0.62,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle=b.color; ctx.fillRect(x-R,y-3.4,2*R,6.8); }
+    if(b.id>0){ ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(x,y,6.4,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle="#111"; ctx.font="bold 9px sans-serif"; ctx.textAlign="center"; ctx.textBaseline="middle";
+      ctx.fillText(String(b.id),x,y+0.5); }
+    else if(Math.abs(spinTop)>0.05||Math.abs(spinSide)>0.05){
+      ctx.fillStyle="#d33"; ctx.beginPath();
+      ctx.arc(x+spinSide*6,y-spinTop*6,2.6,0,Math.PI*2); ctx.fill();
+    }
+    ctx.fillStyle="rgba(255,255,255,.55)"; ctx.beginPath(); ctx.arc(x-3.5,y-3.5,2.6,0,Math.PI*2); ctx.fill();
+  });
+}
+
+/* ---------- UI ---------- */
+function el(id){return document.getElementById(id);}
+function syncUI(){
+  if(!el("st-shots")) return;
+  el("st-shots").textContent=String(shots);
+  el("st-pocketed").textContent=String(pocketed);
+  el("st-scratch").textContent=String(scratches);
+  el("st-left").textContent=String(ballsLeft());
+  el("st-speed").textContent=String(Math.round(maxSpeed()));
+  el("status").textContent=lastEvent+(allStopped()?"":"（球滾動中…）");
+  el("b-shoot").disabled=!allStopped();
+  el("m-practice").setAttribute("aria-pressed",mode==="practice"?"true":"false");
+  el("m-rack").setAttribute("aria-pressed",mode==="rack"?"true":"false");
+  el("powerVal").textContent=Math.round(power*100)+"%";
+  el("angleVal").textContent=(aimAngle*180/Math.PI).toFixed(1)+"°";
+  el("spinReadout").textContent="目前擊球點："+
+    (spinTop>0.15?"跟球 "+spinTop.toFixed(2):spinTop<-0.15?"拉球 "+(-spinTop).toFixed(2):"上下置中")+"、"+
+    (spinSide>0.15?"右側旋 "+spinSide.toFixed(2):spinSide<-0.15?"左側旋 "+(-spinSide).toFixed(2):"左右置中")+"。";
+  var dot=el("spinDot");
+  if(dot){ dot.style.left=(50+spinSide*38)+"%"; dot.style.top=(50-spinTop*38)+"%"; }
+}
+function setAim(a){ aimAngle=a; var s=el("angle"); if(s) s.value=String(a*180/Math.PI); syncUI(); draw(); }
+function setPower(p){ power=clamp(p,0.05,1); var s=el("power"); if(s) s.value=String(Math.round(power*100)); syncUI(); draw(); }
+function setSpin(top,side){ spinTop=clamp(top,-1,1); spinSide=clamp(side,-1,1); syncUI(); draw(); }
+
+el("m-practice").addEventListener("click",setupPractice);
+el("m-rack").addEventListener("click",setupRack);
+el("b-reset").addEventListener("click",function(){ mode==="rack"?setupRack():setupPractice(); });
+el("b-shoot").addEventListener("click",function(){ shoot(aimAngle,power,spinTop,spinSide); });
+el("b-center").addEventListener("click",function(){ setSpin(0,0); });
+el("b-place").addEventListener("click",function(){
+  placing=!placing; this.setAttribute("aria-pressed",placing?"true":"false");
+  lastEvent=placing?"點桌面任意位置放置母球（不可與其他球重疊）。":"已取消放置。"; syncUI();
+});
+el("power").addEventListener("input",function(){ setPower(this.value/100); });
+el("angle").addEventListener("input",function(){ setAim(this.value*Math.PI/180); });
+
+function canvasPos(ev){
+  var rect=canvas.getBoundingClientRect();
+  var sx=canvas.width/(rect.width||canvas.width), sy=canvas.height/(rect.height||canvas.height);
+  var cx=(ev.touches?ev.touches[0].clientX:ev.clientX), cy=(ev.touches?ev.touches[0].clientY:ev.clientY);
+  return {x:(cx-rect.left)*sx-MARGIN, y:(cy-rect.top)*sy-MARGIN};
+}
+function onPointer(ev){
+  var p=canvasPos(ev);
+  if(placing){ if(placeCue(p.x,p.y)){ placing=false; el("b-place").setAttribute("aria-pressed","false"); } return; }
+  var c=cue(); if(c&&c.active&&allStopped()) setAim(Math.atan2(p.y-c.y,p.x-c.x));
+}
+if(canvas){
+  canvas.addEventListener("pointermove",onPointer);
+  canvas.addEventListener("pointerdown",onPointer);
+  canvas.addEventListener("touchmove",function(ev){ ev.preventDefault(); onPointer(ev); },{passive:false});
+}
+var pad=el("spinPad");
+function onPad(ev){
+  var rect=pad.getBoundingClientRect();
+  var cx=(ev.touches?ev.touches[0].clientX:ev.clientX), cy=(ev.touches?ev.touches[0].clientY:ev.clientY);
+  var nx=((cx-rect.left)/(rect.width||118))*2-1, ny=((cy-rect.top)/(rect.height||118))*2-1;
+  var len=hyp(nx,ny); if(len>0.85){ nx*=0.85/len; ny*=0.85/len; }
+  setSpin(-ny/0.85,nx/0.85);
+}
+if(pad){ pad.addEventListener("pointerdown",onPad); pad.addEventListener("pointermove",function(ev){ if(ev.buttons) onPad(ev); }); }
+document.addEventListener("keydown",function(ev){
+  if(ev.key==="ArrowLeft"){ setAim(aimAngle-0.01); ev.preventDefault(); }
+  else if(ev.key==="ArrowRight"){ setAim(aimAngle+0.01); ev.preventDefault(); }
+  else if(ev.key==="ArrowUp"){ setPower(power+0.03); ev.preventDefault(); }
+  else if(ev.key==="ArrowDown"){ setPower(power-0.03); ev.preventDefault(); }
+  else if(ev.key===" "){ shoot(aimAngle,power,spinTop,spinSide); ev.preventDefault(); }
+});
+
+/* animation loop (guarded) */
+var lastTs=null;
+function frame(ts){
+  if(lastTs!==null){ var dt=Math.min(0.033,(ts-lastTs)/1000); if(!allStopped()) step(dt); }
+  lastTs=ts; draw();
+  if(typeof requestAnimationFrame==="function") requestAnimationFrame(frame);
+}
+setupPractice();
+if(typeof requestAnimationFrame==="function") requestAnimationFrame(frame);
+
+/* ---------- test hook ---------- */
+window.__app={
+  W:W,H:H,R:R,POCKETS:POCKETS,POCKET_R:POCKET_R,FRICTION:FRICTION,
+  BALL_E:BALL_E,CUSHION_E:CUSHION_E,
+  get balls(){return balls;}, get mode(){return mode;},
+  get shots(){return shots;}, get pocketed(){return pocketed;}, get scratches(){return scratches;},
+  get aimAngle(){return aimAngle;}, get power(){return power;},
+  get spinTop(){return spinTop;}, get spinSide(){return spinSide;},
+  setupPractice:setupPractice, setupRack:setupRack,
+  shoot:shoot, step:step, stepUntilStop:stepUntilStop,
+  allStopped:allStopped, maxSpeed:maxSpeed, ballsLeft:ballsLeft,
+  computeAim:computeAim, powerToSpeed:powerToSpeed, placeCue:placeCue,
+  setAim:setAim, setPower:setPower, setSpin:setSpin,
+  collidePair:collidePair, cushion:cushion, pocketCheck:pocketCheck, makeBall:makeBall
+};
+})();
+</script>
+</body>
+</html>
